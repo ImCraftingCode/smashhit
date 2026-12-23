@@ -10,7 +10,6 @@ import io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent;
 import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.registry.RegistryKey;
 import io.papermc.paper.registry.keys.tags.DamageTypeTagKeys;
-import io.papermc.paper.registry.tag.Tag;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
@@ -76,7 +75,7 @@ final class LegacyPvPController implements Listener {
         );
         this.swordBlockMarker = new NamespacedKey(plugin, "legacy_sword_block");
 
-        Tag<DamageType> bypassesShield = Objects.requireNonNull(
+        var bypassesShield = Objects.requireNonNull(
             RegistryAccess.registryAccess()
                 .getRegistry(RegistryKey.DAMAGE_TYPE)
                 .getTag(DamageTypeTagKeys.BYPASSES_SHIELD),
@@ -254,9 +253,7 @@ final class LegacyPvPController implements Listener {
         if (!enabled || event.getItem() == null) {
             return;
         }
-        syncSword(event.getPlayer(), event.getHand() == null
-            ? event.getItem()
-            : event.getItem());
+        syncSword(event.getPlayer(), event.getItem());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
