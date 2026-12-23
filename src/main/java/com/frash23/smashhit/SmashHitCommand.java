@@ -45,23 +45,21 @@ final class SmashHitCommand implements CommandExecutor {
 
     private void handlePvPMode(CommandSender sender, String[] args) {
         if (args.length > 2) {
-            sender.sendMessage("§cUsage: /smashhit pvp [toggle|modern|legacy]");
+            sendPvPUsage(sender);
             return;
         }
 
-        boolean legacyEnabled;
-        if (args.length == 1 || args[1].equalsIgnoreCase("toggle")) {
-            legacyEnabled = !plugin.isLegacyPvPEnabled();
-        } else {
-            legacyEnabled = switch (args[1].toLowerCase(Locale.ROOT)) {
-                case "legacy", "old", "oldschool", "old-school" -> true;
-                case "modern", "vanilla" -> false;
-                default -> {
-                    sender.sendMessage("§cUsage: /smashhit pvp [toggle|modern|legacy]");
-                    yield plugin.isLegacyPvPEnabled();
-                }
-            };
-            if (!isValidMode(args[1])) {
+        String selection = args.length == 1
+            ? "toggle"
+            : args[1].toLowerCase(Locale.ROOT);
+
+        final boolean legacyEnabled;
+        switch (selection) {
+            case "toggle" -> legacyEnabled = !plugin.isLegacyPvPEnabled();
+            case "legacy", "old", "oldschool", "old-school" -> legacyEnabled = true;
+            case "modern", "vanilla" -> legacyEnabled = false;
+            default -> {
+                sendPvPUsage(sender);
                 return;
             }
         }
@@ -76,11 +74,8 @@ final class SmashHitCommand implements CommandExecutor {
         }
     }
 
-    private boolean isValidMode(String value) {
-        return switch (value.toLowerCase(Locale.ROOT)) {
-            case "legacy", "old", "oldschool", "old-school", "modern", "vanilla" -> true;
-            default -> false;
-        };
+    private void sendPvPUsage(CommandSender sender) {
+        sender.sendMessage("§cUsage: /smashhit pvp [toggle|modern|legacy]");
     }
 
     private void sendHelp(CommandSender sender) {
