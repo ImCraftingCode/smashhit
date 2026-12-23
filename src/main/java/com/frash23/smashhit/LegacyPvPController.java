@@ -37,6 +37,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.persistence.PersistentDataType;
@@ -273,7 +274,7 @@ final class LegacyPvPController implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerInteract(PlayerInteractEvent event) {
-        if (!enabled || event.getItem() == null) {
+        if (event.getHand() != EquipmentSlot.HAND || event.getItem() == null) {
             return;
         }
         syncSword(event.getPlayer(), event.getItem());
@@ -380,13 +381,16 @@ final class LegacyPvPController implements Listener {
         PlayerInventory inventory = player.getInventory();
         boolean changed = false;
 
+        int heldSlot = inventory.getHeldItemSlot();
         for (int slot = 0; slot < inventory.getSize(); slot++) {
             ItemStack item = inventory.getItem(slot);
             if (item == null || item.isEmpty()) {
                 continue;
             }
 
-            boolean itemChanged = enabled
+            // 1.8 had one held hand. Do not turn an offhand sword or a sword
+            // stored elsewhere in the inventory into a blocking item.
+            boolean itemChanged = enabled && slot == heldSlot
                 ? addSwordBlocking(item)
                 : removeSwordBlocking(item);
 
