@@ -20,10 +20,10 @@ public final class SmashHit extends JavaPlugin {
         command.setExecutor(new SmashHitCommand(this));
 
         legacyPvPController = new LegacyPvPController(this);
-        legacyPvPController.start(getConfig().getBoolean("legacy-pvp", true));
+        legacyPvPController.start(getConfig().getBoolean("legacy-pvp", false));
 
         hitInterceptor = new HitInterceptor(this);
-        hitInterceptor.start(getConfig().getInt("max-cps", 12));
+        hitInterceptor.start(getConfig().getInt("max-cps", 0));
 
         getLogger().info("SmashHit is listening for Paper attack packets.");
     }
@@ -44,33 +44,25 @@ public final class SmashHit extends JavaPlugin {
         reloadConfig();
 
         if (hitInterceptor != null) {
-            hitInterceptor.updateLimits(getConfig().getInt("max-cps", 12));
+            hitInterceptor.updateLimits(getConfig().getInt("max-cps", 0));
         }
 
+        // Legacy timing is an independent gameplay option. Disabling packet
+        // preprocessing must not silently switch the server's PvP mode.
         if (legacyPvPController != null) {
-            legacyPvPController.setEnabled(
-                hitInterceptor != null
-                    && hitInterceptor.isAccepting()
-                    && getConfig().getBoolean("legacy-pvp", true)
-            );
+            legacyPvPController.setEnabled(getConfig().getBoolean("legacy-pvp", false));
         }
     }
 
     boolean toggleInterception() {
-        if (hitInterceptor == null) {
-            return false;
-        }
-
-        boolean enabled = hitInterceptor.toggle();
-        if (legacyPvPController != null) {
-            legacyPvPController.setEnabled(
-                enabled && getConfig().getBoolean("legacy-pvp", true)
-            );
-        }
-        return enabled;
+        return hitInterceptor != null && hitInterceptor.toggle();
     }
 
     boolean isInterceptionEnabled() {
         return hitInterceptor != null && hitInterceptor.isAccepting();
+    }
+
+    boolean isLegacyPvPEnabled() {
+        return getConfig().getBoolean("legacy-pvp", false);
     }
 }
