@@ -13,21 +13,17 @@ public final class SmashHit extends JavaPlugin {
     public void onEnable() {
         saveDefaultConfig();
 
-        legacyPvPController = new LegacyPvPController(this);
-        legacyPvPController.start(getConfig().getBoolean("legacy-pvp", true));
-
-        hitInterceptor = new HitInterceptor(this);
-        hitInterceptor.start(
-            getConfig().getInt("max-cps", 12),
-            getConfig().getInt("max-queued-attacks-per-player", 64),
-            getConfig().getDouble("max-reach", 3.85D)
-        );
-
         PluginCommand command = Objects.requireNonNull(
             getCommand("smashhit"),
             "smashhit command is missing from plugin.yml"
         );
         command.setExecutor(new SmashHitCommand(this));
+
+        legacyPvPController = new LegacyPvPController(this);
+        legacyPvPController.start(getConfig().getBoolean("legacy-pvp", true));
+
+        hitInterceptor = new HitInterceptor(this);
+        hitInterceptor.start(getConfig().getInt("max-cps", 12));
 
         getLogger().info("SmashHit is listening for Paper attack packets.");
     }
@@ -46,13 +42,11 @@ public final class SmashHit extends JavaPlugin {
 
     void reloadSettings() {
         reloadConfig();
+
         if (hitInterceptor != null) {
-            hitInterceptor.updateLimits(
-                getConfig().getInt("max-cps", 12),
-                getConfig().getInt("max-queued-attacks-per-player", 64),
-                getConfig().getDouble("max-reach", 3.85D)
-            );
+            hitInterceptor.updateLimits(getConfig().getInt("max-cps", 12));
         }
+
         if (legacyPvPController != null) {
             legacyPvPController.setEnabled(
                 hitInterceptor != null

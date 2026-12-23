@@ -1,18 +1,10 @@
 # Maximum accepted attack packets per second per player.
-# This is a token-bucket rate limit; the bucket can briefly burst up to max-cps.
-# Set to 0 to disable the SmashHit limiter and rely on Paper's own packet limits.
+# The token bucket can briefly burst up to max-cps.
+# Set to 0 to disable SmashHit's limiter and rely on Paper's packet limits.
 max-cps: 12
 
-# Maximum queued attacks per player awaiting server-thread processing.
-# Further packets are dropped while this queue is full.
-max-queued-attacks-per-player: 64
-
-# Maximum allowed distance from attacker to target, measured entity-to-entity.
-# The previous SmashHit default was 3.85 blocks.
-max-reach: 3.85
-
 # Remove the modern attack-strength recharge/cooldown.
-# This increases each player's attack-speed attribute with a transient
-# modifier, synchronised to both the server and client. Set false to restore
-# vanilla attack timing and the normal attack indicator.
+# This adds a transient Attack Speed modifier synchronised to the client.
+# The attack indicator will remain effectively full and attacks use full strength.
+# Set false to retain vanilla attack timing and the normal attack indicator.
 legacy-pvp: true

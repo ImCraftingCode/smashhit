@@ -20,26 +20,22 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 /**
- * Intercepts decoded attack packets before Minecraft's packet handler queues
- * them onto the server thread. The Netty path uses only immutable identifiers
- * and packet data; live entity access and combat remain on the server thread.
+ * Runs packet-level policy on the Netty event loop before forwarding accepted
+ * attack packets to Paper's native connection handler.
  *
- * <p>Damage feedback is left to Paper's native damage pipeline. SmashHit does
- * not emit speculative hurt animations for attacks that may later be rejected.
+ * <p>The Netty path only reads immutable packet data and a player UUID captured
+ * on the server thread. It never resolves entities or mutates game state.</p>
  *
- * <p>Paper's native attack handler is invoked on the server thread so its
- * complete target validation and successful-damage feedback remain authoritative.
+ * <p>Accepted packets are passed straight to Paper's packet processor. SmashHit
+ * does not add a second scheduler hop, reorder attack/punch packets, or emit
+ * speculative damage feedback.</p>
  */
 final class HitInterceptor implements Listener {
     private static final String PIPELINE_HANDLER_NAME = "smashhit_attack_preprocessor";
-    private static final int DEFAULT_MAX_QUEUED_ATTACKS = 64;
 
     private final SmashHit plugin;
     private final Set<Channel> attachedChannels = ConcurrentHashMap.newKeySet();
@@ -47,22 +43,16 @@ final class HitInterceptor implements Listener {
     private volatile HitRateLimiter rateLimiter = new HitRateLimiter(12);
     private volatile boolean running;
     private volatile boolean accepting;
-    private volatile int maxQueuedAttacks = DEFAULT_MAX_QUEUED_ATTACKS;
-    private volatile double maxReachSquared = 3.85D * 3.85D;
 
     HitInterceptor(SmashHit plugin) {
         this.plugin = plugin;
     }
 
-    void start(int maximumCps, int maxQueuedAttacks, double maxReach) {
+    void start(int maximumCps) {
         this.rateLimiter = new HitRateLimiter(maximumCps);
-        this.maxQueuedAttacks = clampQueueLimit(maxQueuedAttacks);
-        this.maxReachSquared = toReachSquared(maxReach);
         this.running = true;
         this.accepting = true;
 
-        // Attacks are only sent after a player enters the PLAY state, so joining
-        // players are the only new channels that need this handler.
         Bukkit.getPluginManager().registerEvents(this, plugin);
 
         // A plugin can be enabled after players have already connected.
@@ -102,21 +92,8 @@ final class HitInterceptor implements Listener {
         return accepting;
     }
 
-    void updateLimits(int maximumCps, int maxQueuedAttacks, double maxReach) {
+    void updateLimits(int maximumCps) {
         rateLimiter = new HitRateLimiter(maximumCps);
-        this.maxQueuedAttacks = clampQueueLimit(maxQueuedAttacks);
-        this.maxReachSquared = toReachSquared(maxReach);
-    }
-
-    private static double toReachSquared(double maxReach) {
-        if (!Double.isFinite(maxReach) || maxReach <= 0.0D) {
-            maxReach = 3.85D;
-        }
-        return maxReach * maxReach;
-    }
-
-    private static int clampQueueLimit(int value) {
-        return Math.max(1, Math.min(1_024, value));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -151,14 +128,14 @@ final class HitInterceptor implements Listener {
             }
 
             ChannelHandler packetHandler = pipeline.get("packet_handler");
-            if (!(packetHandler instanceof Connection connection)) {
+            if (!(packetHandler instanceof Connection)) {
                 return;
             }
 
             pipeline.addBefore(
                 "packet_handler",
                 PIPELINE_HANDLER_NAME,
-                new AttackPacketHandler(connection, playerId)
+                new AttackPacketHandler(playerId)
             );
             attachedChannels.add(channel);
         };
@@ -180,7 +157,7 @@ final class HitInterceptor implements Listener {
             Bukkit.getPluginManager().callEvent(event);
         } catch (RuntimeException exception) {
             plugin.getLogger().log(Level.SEVERE, "An AsyncPreAttackEvent listener failed.", exception);
-            // Event dispatch failures must not take down the Netty event loop.
+            // A listener failure must not terminate the Netty event loop.
         }
         return !event.isCancelled();
     }
@@ -191,15 +168,9 @@ final class HitInterceptor implements Listener {
     }
 
     private final class AttackPacketHandler extends ChannelInboundHandlerAdapter {
-        private final Connection connection;
         private final UUID playerId;
-        private final ConcurrentLinkedQueue<ServerboundAttackPacket> pendingAttacks = new ConcurrentLinkedQueue<>();
-        private final AtomicInteger pendingCount = new AtomicInteger();
-        private final AtomicBoolean drainScheduled = new AtomicBoolean();
-        private final AtomicBoolean cleanedUp = new AtomicBoolean();
 
-        private AttackPacketHandler(Connection connection, UUID playerId) {
-            this.connection = connection;
+        private AttackPacketHandler(UUID playerId) {
             this.playerId = playerId;
         }
 
@@ -214,99 +185,25 @@ final class HitInterceptor implements Listener {
                 return;
             }
 
-            int queued = pendingCount.incrementAndGet();
-            if (queued > maxQueuedAttacks) {
-                pendingCount.decrementAndGet();
-                return;
-            }
-
             if (!fireAsyncPreAttack(playerId, packet.entityId())) {
-                pendingCount.decrementAndGet();
                 return;
             }
 
-            pendingAttacks.add(packet);
-
-            // Do not send speculative hurt feedback here. Paper/Minecraft will
-            // broadcast the real damage event only if the native damage pipeline
-            // accepts the attack. This prevents out-of-range, blocked, immune,
-            // cooldown-rejected or event-cancelled attacks looking like hits.
-            scheduleDrain();
-        }
-
-        private void scheduleDrain() {
-            if (!drainScheduled.compareAndSet(false, true)) {
-                return;
-            }
-
-            try {
-                Bukkit.getScheduler().runTask(plugin, this::drainPending);
-            } catch (IllegalPluginAccessException exception) {
-                drainScheduled.set(false);
-                discardPending();
-            }
-        }
-
-        private void drainPending() {
-            try {
-                if (!running) {
-                    discardPending();
-                    return;
-                }
-
-                ServerPlayer attacker = connection.getPlayer();
-                if (attacker == null
-                    || !attacker.getUUID().equals(playerId)
-                    || attacker.connection == null
-                    || attacker.connection.connection != connection) {
-                    discardPending();
-                    return;
-                }
-
-                ServerboundAttackPacket packet;
-                while ((packet = pendingAttacks.poll()) != null) {
-                    pendingCount.decrementAndGet();
-                    try {
-                        // The temporary Attack Speed modifier (when legacy-pvp is
-                        // enabled) keeps both client and server attack strength full.
-                        // Invoke Paper's complete handler so reach checks, cooldown
-                        // checks, invalid-target handling, events and actual damage
-                        // all use the same code as an ordinary attack packet.
-                        attacker.connection.handleAttack(packet);
-                    } catch (RuntimeException exception) {
-                        plugin.getLogger().log(Level.WARNING, "Failed to process a queued attack packet.", exception);
-                    }
-                }
-            } finally {
-                drainScheduled.set(false);
-                if (!pendingAttacks.isEmpty() && running) {
-                    scheduleDrain();
-                }
-            }
-        }
-
-        private void discardPending() {
-            while (pendingAttacks.poll() != null) {
-                pendingCount.decrementAndGet();
-            }
-        }
-
-        private void cleanup(Channel channel) {
-            if (cleanedUp.compareAndSet(false, true)) {
-                discardPending();
-                handleChannelClosed(channel, playerId);
-            }
+            // Preserve the original connection and packet-processor ordering.
+            // Paper then performs entity lookup, reach/attack validation, native
+            // combat, Bukkit damage events and real damage feedback.
+            context.fireChannelRead(message);
         }
 
         @Override
         public void channelInactive(ChannelHandlerContext context) throws Exception {
-            cleanup(context.channel());
+            handleChannelClosed(context.channel(), playerId);
             context.fireChannelInactive();
         }
 
         @Override
         public void handlerRemoved(ChannelHandlerContext context) {
-            cleanup(context.channel());
+            handleChannelClosed(context.channel(), playerId);
         }
 
         @Override
