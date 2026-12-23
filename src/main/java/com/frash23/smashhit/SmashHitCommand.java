@@ -25,16 +25,21 @@ final class SmashHitCommand implements CommandExecutor {
             case "toggle" -> {
                 boolean enabled = plugin.toggleInterception();
                 sender.sendMessage(enabled
-                    ? "§aSmashHit packet interception enabled."
-                    : "§eSmashHit packet interception disabled.");
+                    ? "§aSmashHit packet preprocessing enabled."
+                    : "§eSmashHit packet preprocessing disabled.");
             }
-            case "status" -> sender.sendMessage(plugin.isInterceptionEnabled()
-                ? "§aSmashHit is enabled."
-                : "§eSmashHit is disabled.");
+            case "status" -> {
+                sender.sendMessage(plugin.isInterceptionEnabled()
+                    ? "§aPacket preprocessing: enabled."
+                    : "§ePacket preprocessing: disabled.");
+                sender.sendMessage(plugin.isLegacyPvPEnabled()
+                    ? "§aPvP timing: Legacy."
+                    : "§aPvP timing: Vanilla.");
+            }
             default -> sender.sendMessage(new String[] {
                 "§2SmashHit",
-                "§a/smashhit status §7- Show interceptor status",
-                "§a/smashhit toggle §7- Enable or disable hit preprocessing",
+                "§a/smashhit status §7- Show packet and PvP mode status",
+                "§a/smashhit toggle §7- Enable or disable packet preprocessing",
                 "§a/smashhit reload §7- Reload the configuration"
             });
         }
