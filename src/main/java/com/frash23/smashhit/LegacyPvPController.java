@@ -331,10 +331,22 @@ final class LegacyPvPController implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onItemDrop(PlayerDropItemEvent event) {
-        // The dropped item is no longer in the player's inventory; its mode
-        // marker is retained so it can be reverted if another player picks it
-        // up while Modern mode is active.
+        // A dropped weapon is no longer held, so it must not carry temporary
+        // shield/blocking components into the world.
+        ItemStack dropped = event.getItemDrop().getItemStack();
+        if (removeSwordBlocking(dropped)) {
+            event.getItemDrop().setItemStack(dropped);
+        }
         scheduleInventorySync(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerDeath(PlayerDeathEvent event) {
+        // Death drops are detached from the player's inventory and therefore
+        // need the same cleanup as an ordinary dropped item.
+        for (ItemStack drop : event.getDrops()) {
+            removeSwordBlocking(drop);
+        }
     }
 
     private void scheduleMarkedItemCleanup(Inventory inventory) {
