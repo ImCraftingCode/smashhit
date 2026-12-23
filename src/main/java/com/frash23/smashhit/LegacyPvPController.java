@@ -57,9 +57,10 @@ import java.util.UUID;
 final class LegacyPvPController implements Listener {
     private static final double ATTACK_SPEED_BONUS = 1_024.0D;
     private static final int LEGACY_MAX_NO_DAMAGE_TICKS = 20;
-    // 1.8-style blocking should never complete an item-consumption cycle.
-    // 90 million seconds is approximately 2.85 years and remains within the
-    // signed integer tick duration used by the vanilla item-use timer.\n    private static final float SWORD_BLOCK_USE_SECONDS = 90_000_000.0F;
+    // 1.8-style blocking must never complete an item-consumption cycle.
+    // This duration is approximately 2.85 years and remains within the
+    // signed integer tick duration used by the vanilla item-use timer.
+    private static final float SWORD_BLOCK_USE_SECONDS = 90_000_000.0F;
 
     private final JavaPlugin plugin;
     private final AttributeModifier attackSpeedModifier;
