@@ -29,6 +29,7 @@ import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
@@ -38,6 +39,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.persistence.PersistentDataType;
@@ -308,6 +310,7 @@ final class LegacyPvPController implements Listener {
     public void onInventoryClick(InventoryClickEvent event) {
         if (event.getWhoClicked() instanceof Player player) {
             scheduleInventorySync(player);
+            scheduleMarkedItemCleanup(event.getView().getTopInventory());
         }
     }
 
@@ -315,6 +318,7 @@ final class LegacyPvPController implements Listener {
     public void onInventoryDrag(InventoryDragEvent event) {
         if (event.getWhoClicked() instanceof Player player) {
             scheduleInventorySync(player);
+            scheduleMarkedItemCleanup(event.getView().getTopInventory());
         }
     }
 
@@ -331,6 +335,19 @@ final class LegacyPvPController implements Listener {
         // marker is retained so it can be reverted if another player picks it
         // up while Modern mode is active.
         scheduleInventorySync(event.getPlayer());
+    }
+
+    private void scheduleMarkedItemCleanup(Inventory inventory) {
+        Bukkit.getScheduler().runTask(plugin, () -> stripSwordBlocking(inventory));
+    }
+
+    private void stripSwordBlocking(Inventory inventory) {
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            ItemStack item = inventory.getItem(slot);
+            if (item != null && !item.isEmpty() && removeSwordBlocking(item)) {
+                inventory.setItem(slot, item);
+            }
+        }
     }
 
     private void scheduleInventorySync(Player player) {
