@@ -4,6 +4,7 @@ import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.BlocksAttacks;
 import io.papermc.paper.datacomponent.item.Consumable;
 import io.papermc.paper.datacomponent.item.blocksattacks.DamageReduction;
+import io.papermc.paper.datacomponent.item.blocksattacks.ItemDamageFunction;
 import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
 import io.papermc.paper.event.entity.EntityKnockbackEvent;
 import io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent;
@@ -30,6 +31,7 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -55,7 +57,7 @@ import java.util.UUID;
 final class LegacyPvPController implements Listener {
     private static final double ATTACK_SPEED_BONUS = 1_024.0D;
     private static final int LEGACY_MAX_NO_DAMAGE_TICKS = 20;
-    private static final float SWORD_BLOCK_USE_SECONDS = 36_000.0F;
+    // 1.8-style blocking should never complete an item-consumption cycle.\n    // 90 million seconds is approximately 2.85 years and remains within the\n    // signed integer tick duration used by the vanilla item-use timer.\n    private static final float SWORD_BLOCK_USE_SECONDS = 90_000_000.0F;
 
     private final JavaPlugin plugin;
     private final AttributeModifier attackSpeedModifier;
@@ -85,6 +87,13 @@ final class LegacyPvPController implements Listener {
         this.swordBlockingComponent = BlocksAttacks.blocksAttacks()
             .blockDelaySeconds(0.0F)
             .disableCooldownScale(0.0F)
+            .itemDamage(
+                ItemDamageFunction.itemDamageFunction()
+                    .threshold(Float.MAX_VALUE)
+                    .base(0.0F)
+                    .factor(0.0F)
+                    .build()
+            )
             .bypassedBy(bypassesShield)
             .addDamageReduction(
                 DamageReduction.damageReduction()
@@ -202,7 +211,16 @@ final class LegacyPvPController implements Listener {
             return;
         }
 
-        event.setDamage(event.getDamage() * 1.5D);
+        AttributeInstance attackDamage = attacker.getAttribute(Attribute.ATTACK_DAMAGE);
+        if (attackDamage == null) {
+            return;
+        }
+
+        // 1.8 multiplies the weapon's base attack damage by 1.5, then adds
+        // enchantment damage. Add only half of the modern effective attack
+        // damage attribute so enchantment bonuses and custom weapon damage
+        // bonuses are not incorrectly multiplied.
+        event.setDamage(event.getDamage() + attackDamage.getValue() * 0.5D);
     }
 
     /**
@@ -254,6 +272,17 @@ final class LegacyPvPController implements Listener {
             return;
         }
         syncSword(event.getPlayer(), event.getItem());
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+    public void onSwordConsume(PlayerItemConsumeEvent event) {
+        if (enabled
+            && event.getItem().getPersistentDataContainer()
+                .get(swordBlockMarker, PersistentDataType.BYTE) != null) {
+            // The consumable component exists only to request the BLOCK hand
+            // animation. The sword must never actually be eaten.
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
