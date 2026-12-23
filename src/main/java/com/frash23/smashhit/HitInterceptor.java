@@ -5,7 +5,6 @@ import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
-import net.kyori.adventure.key.Key;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
@@ -38,9 +37,8 @@ import java.util.logging.Level;
 
 /**
  * Intercepts decoded attack packets before Minecraft's packet handler queues
- * them onto the server thread. Only immutable packet data is inspected on
- * Netty's event loop. Actual combat is performed by the native player attack
- * method on the server thread.
+ * them onto the server thread. The Netty path uses only immutable identifiers
+ * and packet data; live entity access and combat remain on the server thread.
  */
 final class HitInterceptor implements Listener {
     private static final String PIPELINE_HANDLER_NAME = "smashhit_attack_preprocessor";
@@ -125,12 +123,12 @@ final class HitInterceptor implements Listener {
         if (player instanceof CraftPlayer craftPlayer) {
             ServerPlayer handle = craftPlayer.getHandle();
             if (handle.connection != null && handle.connection.connection != null) {
-                attach(handle.connection.connection.channel);
+                attach(handle.connection.connection.channel, handle.getUUID());
             }
         }
     }
 
-    private void attach(Channel channel) {
+    private void attach(Channel channel, UUID playerId) {
         if (channel == null || !channel.isOpen()) {
             return;
         }
@@ -153,7 +151,7 @@ final class HitInterceptor implements Listener {
             pipeline.addBefore(
                 "packet_handler",
                 PIPELINE_HANDLER_NAME,
-                new AttackPacketHandler(connection)
+                new AttackPacketHandler(connection, playerId)
             );
             attachedChannels.add(channel);
         };
@@ -214,22 +212,22 @@ final class HitInterceptor implements Listener {
         attacker.attack(target);
     }
 
-    private void handleChannelClosed(Channel channel, UUID attackerId) {
+    private void handleChannelClosed(Channel channel, UUID playerId) {
         attachedChannels.remove(channel);
-        rateLimiter.remove(attackerId);
+        rateLimiter.remove(playerId);
     }
 
     private final class AttackPacketHandler extends ChannelInboundHandlerAdapter {
         private final Connection connection;
+        private final UUID playerId;
         private final ConcurrentLinkedQueue<ServerboundAttackPacket> pendingAttacks = new ConcurrentLinkedQueue<>();
         private final AtomicInteger pendingCount = new AtomicInteger();
         private final AtomicBoolean drainScheduled = new AtomicBoolean();
         private final AtomicBoolean cleanedUp = new AtomicBoolean();
 
-        private volatile UUID attackerId;
-
-        private AttackPacketHandler(Connection connection) {
+        private AttackPacketHandler(Connection connection, UUID playerId) {
             this.connection = connection;
+            this.playerId = playerId;
         }
 
         @Override
@@ -238,15 +236,6 @@ final class HitInterceptor implements Listener {
                 context.fireChannelRead(message);
                 return;
             }
-
-            ServerPlayer attacker = connection.getPlayer();
-            if (attacker == null) {
-                context.fireChannelRead(message);
-                return;
-            }
-
-            UUID playerId = attacker.getUUID();
-            attackerId = playerId;
 
             if (!rateLimiter.tryAcquire(playerId)) {
                 return;
@@ -293,6 +282,7 @@ final class HitInterceptor implements Listener {
 
                 ServerPlayer attacker = connection.getPlayer();
                 if (attacker == null
+                    || !attacker.getUUID().equals(playerId)
                     || attacker.connection == null
                     || attacker.connection.connection != connection) {
                     discardPending();
@@ -322,22 +312,22 @@ final class HitInterceptor implements Listener {
             }
         }
 
-        private void cleanup() {
+        private void cleanup(Channel channel) {
             if (cleanedUp.compareAndSet(false, true)) {
                 discardPending();
-                handleChannelClosed(connection.channel, attackerId);
+                handleChannelClosed(channel, playerId);
             }
         }
 
         @Override
         public void channelInactive(ChannelHandlerContext context) throws Exception {
-            cleanup();
+            cleanup(context.channel());
             context.fireChannelInactive();
         }
 
         @Override
         public void handlerRemoved(ChannelHandlerContext context) {
-            cleanup();
+            cleanup(context.channel());
         }
 
         @Override
