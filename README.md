@@ -41,11 +41,22 @@ Instead, the normal Minecraft damage pipeline sends its damage feedback when the
 
 The client still plays its own swing animation when the player clicks. That is an attack attempt, not confirmation of damage. Target hurt feedback comes from the server's authoritative damage result.
 
-## Legacy PvP timing
+## PvP timing modes
+
+Modern PvP is the default. With `legacy-pvp: false`, SmashHit leaves vanilla attack-speed attributes and attack-strength recharge untouched.
 
 When `legacy-pvp: true`, SmashHit adds a transient +1024 Attack Speed modifier to each player. The modifier is synchronised to the client, so the attack-strength indicator refills effectively immediately and the server's attack-strength gate sees full charge for repeated attacks.
 
-This option changes attack-strength recharge only. Native reach checks, damage immunity, damage events, weapon damage, knockback, and the rest of Paper's combat pipeline remain in effect. It therefore removes the modern attack-strength cooldown but does not recreate every historical combat rule, such as 1.8 sword blocking or the old knockback model.
+Administrators can switch modes while the server is running:
+
+- `/smashhit pvp` or `/smashhit pvp toggle` — toggle between Modern and Old School.
+- `/smashhit pvp modern` — select vanilla timing.
+- `/smashhit pvp legacy` — select Old School timing.
+- `/smashhit status` — display the active PvP mode and packet-preprocessing state.
+
+The command applies the change to all online players immediately and saves `legacy-pvp` to `config.yml`, so the selection persists after restart. The `/smashhit toggle` command remains separate and only controls packet preprocessing.
+
+This option changes attack-strength recharge only. Native reach checks, damage immunity, damage events, weapon damage, knockback, and the rest of Paper's combat pipeline remain in effect. It removes the modern attack-strength cooldown but does not recreate every historical combat rule, such as 1.8 sword blocking or the old knockback model.
 
 The modifier is transient, so it is not written to player data. It is applied on join/respawn and removed on quit/plugin disable. Set `legacy-pvp: false` to restore vanilla attack timing.
 
@@ -70,7 +81,8 @@ legacy-pvp: false
 ## Commands
 
 - `/smashhit status`
-- `/smashhit toggle` — enable or disable packet preprocessing; this does not change the PvP timing mode.
+- `/smashhit toggle` — enable or disable packet preprocessing.
+- `/smashhit pvp [toggle|modern|legacy]` — switch PvP timing live.
 - `/smashhit reload` — reload the configuration, including `legacy-pvp` and `max-cps`.
 
 ## Building
