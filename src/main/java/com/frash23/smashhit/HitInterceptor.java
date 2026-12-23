@@ -51,14 +51,16 @@ final class HitInterceptor implements Listener {
     private volatile boolean running;
     private volatile boolean accepting;
     private volatile int maxQueuedAttacks = DEFAULT_MAX_QUEUED_ATTACKS;
+    private volatile double maxReachSquared = 3.85D * 3.85D;
 
     HitInterceptor(SmashHit plugin) {
         this.plugin = plugin;
     }
 
-    void start(int maximumCps, int maxQueuedAttacks) {
+    void start(int maximumCps, int maxQueuedAttacks, double maxReach) {
         this.rateLimiter = new HitRateLimiter(maximumCps);
         this.maxQueuedAttacks = clampQueueLimit(maxQueuedAttacks);
+        this.maxReachSquared = toReachSquared(maxReach);
         this.running = true;
         this.accepting = true;
 
@@ -103,9 +105,17 @@ final class HitInterceptor implements Listener {
         return accepting;
     }
 
-    void updateLimits(int maximumCps, int maxQueuedAttacks) {
+    void updateLimits(int maximumCps, int maxQueuedAttacks, double maxReach) {
         rateLimiter = new HitRateLimiter(maximumCps);
         this.maxQueuedAttacks = clampQueueLimit(maxQueuedAttacks);
+        this.maxReachSquared = toReachSquared(maxReach);
+    }
+
+    private static double toReachSquared(double maxReach) {
+        if (!Double.isFinite(maxReach) || maxReach <= 0.0D) {
+            maxReach = 3.85D;
+        }
+        return maxReach * maxReach;
     }
 
     private static int clampQueueLimit(int value) {
@@ -185,16 +195,19 @@ final class HitInterceptor implements Listener {
 
         ServerLevel level = attacker.level();
         Entity target = level.getEntityOrPart(packet.entityId());
+        if (target == attacker) {
+            return;
+        }
+
+        attacker.resetLastActionTime();
         if (target == null
-            || target == attacker
-            || !level.getWorldBorder().isWithinBounds(target.blockPosition())) {
+            || !level.getWorldBorder().isWithinBounds(target.blockPosition())
+            || attacker.distanceToSqr(target) > maxReachSquared) {
             return;
         }
 
         ItemStack weapon = attacker.getMainHandItem();
-        double interactionLeniency = 3.0D;
-        if (!attacker.isWithinAttackRange(weapon, target.getBoundingBox(), interactionLeniency)
-            || !weapon.isItemEnabled(level.enabledFeatures())) {
+        if (!weapon.isItemEnabled(level.enabledFeatures())) {
             return;
         }
 

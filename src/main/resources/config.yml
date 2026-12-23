@@ -6,3 +6,7 @@ max-cps: 12
 # Maximum queued attacks per player awaiting server-thread processing.
 # Further packets are dropped while this queue is full.
 max-queued-attacks-per-player: 64
+
+# Maximum allowed distance from attacker to target, measured entity-to-entity.
+# The previous SmashHit default was 3.85 blocks.
+max-reach: 3.85

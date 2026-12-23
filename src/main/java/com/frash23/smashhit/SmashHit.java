@@ -15,7 +15,8 @@ public final class SmashHit extends JavaPlugin {
         hitInterceptor = new HitInterceptor(this);
         hitInterceptor.start(
             getConfig().getInt("max-cps", 12),
-            getConfig().getInt("max-queued-attacks-per-player", 64)
+            getConfig().getInt("max-queued-attacks-per-player", 64),
+            getConfig().getDouble("max-reach", 3.85D)
         );
 
         PluginCommand command = Objects.requireNonNull(
@@ -40,7 +41,8 @@ public final class SmashHit extends JavaPlugin {
         if (hitInterceptor != null) {
             hitInterceptor.updateLimits(
                 getConfig().getInt("max-cps", 12),
-                getConfig().getInt("max-queued-attacks-per-player", 64)
+                getConfig().getInt("max-queued-attacks-per-player", 64),
+                getConfig().getDouble("max-reach", 3.85D)
             );
         }
     }
