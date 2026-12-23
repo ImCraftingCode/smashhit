@@ -1,130 +1,55 @@
 package com.frash23.smashhit;
 
-import com.comphenix.protocol.ProtocolLibrary;
-import com.comphenix.protocol.ProtocolManager;
-import com.comphenix.protocol.async.AsyncListenerHandler;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.Listener;
+import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitRunnable;
 
-/**
- * SmashHit - Async hit preprocessor for the Bukkit API
- * Catches hit request packets asynchronously and processes
- * them in an async thread
- *
- * @author frash23 / Jacob Pedersen
- * @version 0.5b
- *
- * Licensed under <a href="https://github.com/frash23/smashhit/blob/master/LICENSE">NBPL v2</a>
- */
-public class SmashHit extends JavaPlugin implements Listener {
-	private boolean listening = false;
-	private boolean debugging = false;
-	private static SmashHit instance;
-	private SmashHitListener hitListener = null;
-	private SmashHitDebugListener debugListener = null;
-	private WorldGuardListener wgListener = null;
-	private AsyncListenerHandler hitListenerHandler;
-	private ProtocolManager pmgr;
+import java.util.Objects;
 
-	@Override
-	public void onEnable() {
-		instance = this;
-		pmgr = ProtocolLibrary.getProtocolManager();
+public final class SmashHit extends JavaPlugin {
+    private HitInterceptor hitInterceptor;
 
-		getCommand("smashhit").setExecutor( new SmashHitCommand(this) );
-		reload();
-	}
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
 
-	@Override
-	public void onDisable() {
-		if( getHitListener() != null) unregisterHitListener();
+        hitInterceptor = new HitInterceptor(this);
+        hitInterceptor.start(
+            getConfig().getInt("max-cps", 12),
+            getConfig().getInt("max-queued-attacks-per-player", 64)
+        );
 
-		pmgr = null;
-		instance = null;
-	}
+        PluginCommand command = Objects.requireNonNull(
+            getCommand("smashhit"),
+            "smashhit command is missing from plugin.yml"
+        );
+        command.setExecutor(new SmashHitCommand(this));
 
-	void registerHitListener() {
+        getLogger().info("SmashHit is listening for Paper attack packets.");
+    }
 
-		if( getHitListener() == null) {
+    @Override
+    public void onDisable() {
+        if (hitInterceptor != null) {
+            hitInterceptor.stop();
+            hitInterceptor = null;
+        }
+    }
 
+    void reloadSettings() {
+        reloadConfig();
+        if (hitInterceptor != null) {
+            hitInterceptor.updateLimits(
+                getConfig().getInt("max-cps", 12),
+                getConfig().getInt("max-queued-attacks-per-player", 64)
+            );
+        }
+    }
 
-			/* We're doing this in a separate thread as we want instantiation in the same thread as the listener itself */
-			new BukkitRunnable() {
-				@Override public void run() {
-					setHitListener( new SmashHitListener(
-							instance,
-							getConfig().getBoolean("enable-criticals"),
-							getConfig().getBoolean("old-criticals"),
-							getConfig().getInt("max-cps"),
-							getConfig().getDouble("max-reach")
-					) );
+    boolean toggleInterception() {
+        return hitInterceptor != null && hitInterceptor.toggle();
+    }
 
-					setHitListenerHandler( pmgr.getAsynchronousManager().registerAsyncHandler( getHitListener() ) );
-					getHitListenerHandler().start();
-				}
-			}.runTaskAsynchronously(this);
-
-			listening = true;
-		}
-	}
-
-	void unregisterHitListener() {
-		if( getHitListener() != null) {
-			pmgr.getAsynchronousManager().unregisterAsyncHandler( getHitListenerHandler() );
-			listening = false;
-			setHitListener(null);
-		}
-	}
-
-	void registerDebugListener() {
-		if(debugListener == null) debugListener = new SmashHitDebugListener(this);
-		getServer().getPluginManager().registerEvents(debugListener, this);
-		debugging = true;
-	}
-	void unregisterDebugListener() {
-		if(debugListener != null) {
-			HandlerList.unregisterAll(debugListener);
-			debugging = false;
-			debugListener = null;
-		}
-	}
-
-	private void registerWgListener() {
-		if(wgListener == null) wgListener = new WorldGuardListener();
-		getServer().getPluginManager().registerEvents(wgListener, this);
-	}
-	public void unregisterWgListener() {
-		if(wgListener != null) {
-			HandlerList.unregisterAll(wgListener);
-			wgListener = null;
-		}
-	}
-
-	void reload() {
-		saveDefaultConfig();
-		reloadConfig();
-
-		if( getHitListener() != null ) getHitListener().stop();
-		unregisterHitListener();
-		registerHitListener();
-
-
-		if(getConfig().getBoolean("use-bridge.worldguard")
-		&& getServer().getPluginManager().getPlugin("WorldGuard") != null ) {
-			registerWgListener();
-		}
-	}
-
-	/* These are synchronized as we're setting it from another thread */
-	private synchronized SmashHitListener getHitListener() { return hitListener; }
-	private synchronized void setHitListener(SmashHitListener hl) { hitListener = hl; }
-	private synchronized AsyncListenerHandler getHitListenerHandler() { return hitListenerHandler; }
-	private synchronized void setHitListenerHandler(AsyncListenerHandler hl) { hitListenerHandler = hl; }
-
-	boolean isListening() { return listening; }
-	boolean isDebug() { return debugging; }
-
-	static SmashHit getInstance() { return instance; }
+    boolean isInterceptionEnabled() {
+        return hitInterceptor != null && hitInterceptor.isAccepting();
+    }
 }

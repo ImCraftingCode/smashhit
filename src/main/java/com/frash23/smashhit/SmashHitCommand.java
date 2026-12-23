@@ -4,52 +4,41 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 
-class SmashHitCommand implements CommandExecutor {
-	private SmashHit plugin;
+import java.util.Locale;
 
-	SmashHitCommand(SmashHit pl) {
-		plugin = pl;
-	}
+final class SmashHitCommand implements CommandExecutor {
+    private final SmashHit plugin;
 
-	public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+    SmashHitCommand(SmashHit plugin) {
+        this.plugin = plugin;
+    }
 
-		/* You can pry the section signs from my cold, dead hands */
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        String subcommand = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
 
-		String subcmd = args.length < 1?  "help" : args[0];
-		switch( subcmd.toLowerCase() ) {
-			case "reload":
-				plugin.reload();
-				sender.sendMessage("§aSmashHit §2» §7Reloaded");
-			return true;
+        switch (subcommand) {
+            case "reload" -> {
+                plugin.reloadSettings();
+                sender.sendMessage("§aSmashHit configuration reloaded.");
+            }
+            case "toggle" -> {
+                boolean enabled = plugin.toggleInterception();
+                sender.sendMessage(enabled
+                    ? "§aSmashHit packet interception enabled."
+                    : "§eSmashHit packet interception disabled.");
+            }
+            case "status" -> sender.sendMessage(plugin.isInterceptionEnabled()
+                ? "§aSmashHit is enabled."
+                : "§eSmashHit is disabled.");
+            default -> sender.sendMessage(new String[] {
+                "§2SmashHit",
+                "§a/smashhit status §7- Show interceptor status",
+                "§a/smashhit toggle §7- Enable or disable hit preprocessing",
+                "§a/smashhit reload §7- Reload the configuration"
+            });
+        }
 
-			case "toggle":
-				if( plugin.isListening() ) {
-					plugin.unregisterHitListener();
-					sender.sendMessage("§aSmashHit disabled");
-				} else {
-					plugin.registerHitListener();
-					sender.sendMessage("§aSmashHit enabled");
-				}
-			return true;
-
-			case "debug":
-				if( plugin.isDebug() ) {
-					plugin.unregisterDebugListener();
-					sender.sendMessage("§aSmashHit debug disabled");
-				} else {
-					plugin.registerDebugListener();
-					sender.sendMessage("§aSmashHit debug enabled");
-				}
-			return true;
-
-			default:
-				sender.sendMessage(new String[]{
-						"§2SmashHit v§a1.0-RC2",
-						"§a/bss help §7- Show this message",
-						"§a/bss reload §7- Reload config & restart hit interception",
-						"§a/bss toggle §7- Disable/enable hit interception"
-				});
-			return true;
-		}
-	}
+        return true;
+    }
 }
