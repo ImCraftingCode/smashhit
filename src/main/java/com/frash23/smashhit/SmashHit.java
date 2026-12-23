@@ -4,6 +4,7 @@ import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.Objects;
+import java.util.logging.Level;
 
 public final class SmashHit extends JavaPlugin {
     private HitInterceptor hitInterceptor;
@@ -64,5 +65,37 @@ public final class SmashHit extends JavaPlugin {
 
     boolean isLegacyPvPEnabled() {
         return getConfig().getBoolean("legacy-pvp", false);
+    }
+
+    /**
+     * Changes the PvP timing mode immediately for all online players and
+     * persists the selection for the next server start.
+     *
+     * @return true when the setting was persisted successfully
+     */
+    boolean setLegacyPvPEnabled(boolean enabled) {
+        getConfig().set("legacy-pvp", enabled);
+
+        if (legacyPvPController != null) {
+            legacyPvPController.setEnabled(enabled);
+        }
+
+        try {
+            saveConfig();
+            return true;
+        } catch (RuntimeException exception) {
+            getLogger().log(
+                Level.SEVERE,
+                "PvP mode was changed for this session, but legacy-pvp could not be saved to config.yml.",
+                exception
+            );
+            return false;
+        }
+    }
+
+    boolean toggleLegacyPvP() {
+        boolean enabled = !isLegacyPvPEnabled();
+        setLegacyPvPEnabled(enabled);
+        return enabled;
     }
 }
