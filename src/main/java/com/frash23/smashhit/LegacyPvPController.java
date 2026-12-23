@@ -1,10 +1,24 @@
 package com.frash23.smashhit;
 
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.BlocksAttacks;
+import io.papermc.paper.datacomponent.item.Consumable;
+import io.papermc.paper.datacomponent.item.blocksattacks.DamageReduction;
+import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
+import io.papermc.paper.event.entity.EntityKnockbackEvent;
+import io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent;
+import io.papermc.paper.registry.RegistryAccess;
+import io.papermc.paper.registry.RegistryKey;
+import io.papermc.paper.registry.keys.tags.DamageTypeTagKeys;
+import io.papermc.paper.registry.tag.Tag;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Tag;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.damage.DamageType;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -12,40 +26,46 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Applies the server-side parts of the Old School combat profile while leaving
- * modern equipment, damage attributes, armour and toughness calculations to
- * native Minecraft/Paper.
+ * Applies the server-side parts of the 1.8.9-style combat profile while
+ * retaining modern item attack attributes, armour, toughness and damage
+ * calculations.
  */
 final class LegacyPvPController implements Listener {
-    /*
-     * With Minecraft's attack delay formula (20 / attack speed), this leaves
-     * less than 0.02 ticks of refill time. At normal frame rates the local HUD
-     * is effectively full immediately after a click, and the server sees full
-     * attack strength when validating and calculating the attack.
-     */
     private static final double ATTACK_SPEED_BONUS = 1_024.0D;
-
-    /*
-     * Java 1.8.9 used a 20-tick maximum hurt-resistance window. Paper exposes
-     * this value through LivingEntity#setMaximumNoDamageTicks.
-     */
     private static final int LEGACY_MAX_NO_DAMAGE_TICKS = 20;
+    private static final float SWORD_BLOCK_USE_SECONDS = 36_000.0F;
 
     private final JavaPlugin plugin;
     private final AttributeModifier attackSpeedModifier;
+    private final NamespacedKey swordBlockMarker;
+    private final BlocksAttacks swordBlockingComponent;
+    private final Consumable swordUseComponent;
     private final Map<UUID, Integer> originalMaximumNoDamageTicks = new HashMap<>();
 
-    private boolean enabled;
+    private volatile boolean enabled;
 
     LegacyPvPController(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -54,11 +74,43 @@ final class LegacyPvPController implements Listener {
             ATTACK_SPEED_BONUS,
             AttributeModifier.Operation.ADD_NUMBER
         );
+        this.swordBlockMarker = new NamespacedKey(plugin, "legacy_sword_block");
+
+        Tag<DamageType> bypassesShield = Objects.requireNonNull(
+            RegistryAccess.registryAccess()
+                .getRegistry(RegistryKey.DAMAGE_TYPE)
+                .getTag(DamageTypeTagKeys.BYPASSES_SHIELD),
+            "Minecraft's bypasses_shield damage-type tag is unavailable"
+        );
+
+        this.swordBlockingComponent = BlocksAttacks.blocksAttacks()
+            .blockDelaySeconds(0.0F)
+            .disableCooldownScale(0.0F)
+            .bypassedBy(bypassesShield)
+            .addDamageReduction(
+                DamageReduction.damageReduction()
+                    .base(0.5F)
+                    .factor(0.5F)
+                    .horizontalBlockingAngle(180.0F)
+                    .build()
+            )
+            .build();
+
+        this.swordUseComponent = Consumable.consumable()
+            .consumeSeconds(SWORD_BLOCK_USE_SECONDS)
+            .animation(ItemUseAnimation.BLOCK)
+            .hasConsumeParticles(false)
+            .sound(null)
+            .build();
     }
 
     void start(boolean enabled) {
         Bukkit.getPluginManager().registerEvents(this, plugin);
         setEnabled(enabled);
+    }
+
+    boolean isEnabled() {
+        return enabled;
     }
 
     void setEnabled(boolean enabled) {
@@ -70,6 +122,7 @@ final class LegacyPvPController implements Listener {
             } else {
                 remove(player);
             }
+            syncSwordInventory(player);
         }
     }
 
@@ -79,31 +132,31 @@ final class LegacyPvPController implements Listener {
 
         for (Player player : Bukkit.getOnlinePlayers()) {
             remove(player);
+            syncSwordInventory(player);
         }
         originalMaximumNoDamageTicks.clear();
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
         if (enabled) {
-            apply(event.getPlayer());
+            apply(player);
         }
+        syncSwordInventory(player);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerRespawn(PlayerRespawnEvent event) {
-        if (!enabled) {
-            return;
-        }
-
-        // Respawn replaces the server-side player entity. Reapply after Paper
-        // has completed the replacement; retain the pre-mode baseline captured
-        // when the player first entered Old School mode.
         Player player = event.getPlayer();
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (enabled && player.isOnline()) {
+            if (!player.isOnline()) {
+                return;
+            }
+            if (enabled) {
                 apply(player);
             }
+            syncSwordInventory(player);
         });
     }
 
@@ -113,19 +166,144 @@ final class LegacyPvPController implements Listener {
     }
 
     /**
-     * Sweep damage is a separate secondary damage operation in modern
-     * Minecraft. Cancelling the original attack would also cancel the primary
-     * hit, so suppress only the distinct sweep damage event.
+     * Sweeping attacks are an additional damage operation in modern Minecraft.
+     * Cancel only that secondary damage, never the primary sword hit.
      */
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onSweepDamage(EntityDamageByEntityEvent event) {
-        if (!enabled || event.getCause() != EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK) {
+        if (enabled
+            && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK
+            && event.getDamager() instanceof Player) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * 1.8 allowed a sprinting player to land a critical hit. Modern combat
+     * explicitly excludes sprinting from the native critical-hit predicate.
+     *
+     * We restore the missing sprint-jump critical multiplier on the base damage
+     * event. Armour/toughness and other downstream damage processing remain
+     * native. This adapts the critical multiplier to the combined modern weapon
+     * damage value, rather than rewriting modern item attributes or enchantments.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onLegacySprintCritical(EntityDamageByEntityEvent event) {
+        if (!enabled
+            || event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
+            || !(event.getDamager() instanceof Player attacker)
+            || !(event.getEntity() instanceof LivingEntity)
+            || !attacker.isSprinting()
+            || attacker.getFallDistance() <= 0.0F
+            || attacker.isOnGround()
+            || attacker.isClimbing()
+            || attacker.isInWater()
+            || attacker.hasPotionEffect(PotionEffectType.BLINDNESS)
+            || attacker.isInsideVehicle()) {
             return;
         }
 
-        if (event.getDamager() instanceof Player) {
-            event.setCancelled(true);
+        event.setDamage(event.getDamage() * 1.5D);
+    }
+
+    /**
+     * The current attack path already applies the old attacker-side effects:
+     * sprint is stopped and the attacker's horizontal momentum is multiplied
+     * by 0.6. Its target-side knockback instead halves existing horizontal
+     * velocity. 1.8 added the impulse to existing velocity.
+     *
+     * Reconstruct the resistance-adjusted native impulse from Paper's proposed
+     * knockback vector, then replace only the vector application. This keeps
+     * modern knockback attributes/resistance as the source of impulse strength.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onLegacyAttackKnockback(EntityPushedByEntityAttackEvent event) {
+        if (!enabled
+            || event.getCause() != EntityKnockbackEvent.Cause.ENTITY_ATTACK
+            || !(event.getPushedBy() instanceof Player attacker)
+            || !(event.getEntity() instanceof LivingEntity target)) {
+            return;
         }
+
+        float yaw = attacker.getLocation().getYaw();
+        double radians = Math.toRadians(yaw);
+        double sin = Math.sin(radians);
+        double negativeCos = -Math.cos(radians);
+
+        Vector currentVelocity = target.getVelocity();
+        Vector proposedDelta = event.getKnockback();
+
+        double effectiveStrength = -(
+            (proposedDelta.getX() + currentVelocity.getX() / 2.0D) * sin
+            + (proposedDelta.getZ() + currentVelocity.getZ() / 2.0D) * negativeCos
+        );
+
+        if (!Double.isFinite(effectiveStrength) || effectiveStrength <= 0.0D) {
+            return;
+        }
+
+        event.setKnockback(new Vector(
+            -sin * effectiveStrength,
+            0.1D,
+            Math.cos(radians) * effectiveStrength
+        ));
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerInteract(PlayerInteractEvent event) {
+        if (!enabled || event.getItem() == null) {
+            return;
+        }
+        syncSword(event.getPlayer(), event.getHand() == null
+            ? event.getItem()
+            : event.getItem());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerItemHeld(PlayerItemHeldEvent event) {
+        scheduleInventorySync(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerSwapHands(PlayerSwapHandItemsEvent event) {
+        scheduleInventorySync(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player) {
+            scheduleInventorySync(player);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player) {
+            scheduleInventorySync(player);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onItemPickup(EntityPickupItemEvent event) {
+        if (event.getEntity() instanceof Player player) {
+            scheduleInventorySync(player);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onItemDrop(PlayerDropItemEvent event) {
+        // The dropped item is no longer in the player's inventory; its mode
+        // marker is retained so it can be reverted if another player picks it
+        // up while Modern mode is active.
+        scheduleInventorySync(event.getPlayer());
+    }
+
+    private void scheduleInventorySync(Player player) {
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (player.isOnline()) {
+                syncSwordInventory(player);
+            }
+        });
     }
 
     private void apply(Player player) {
@@ -161,11 +339,83 @@ final class LegacyPvPController implements Listener {
         Integer originalMaximum = originalMaximumNoDamageTicks.remove(player.getUniqueId());
         if (originalMaximum != null) {
             player.setMaximumNoDamageTicks(originalMaximum);
-            // Do not leave a longer Old School immunity timer running after
-            // switching back to Modern mode.
             if (player.getNoDamageTicks() > originalMaximum) {
                 player.setNoDamageTicks(originalMaximum);
             }
         }
+    }
+
+    private void syncSwordInventory(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        boolean changed = false;
+
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            ItemStack item = inventory.getItem(slot);
+            if (item == null || item.isEmpty()) {
+                continue;
+            }
+
+            boolean itemChanged = enabled
+                ? addSwordBlocking(item)
+                : removeSwordBlocking(item);
+
+            if (itemChanged) {
+                inventory.setItem(slot, item);
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            player.updateInventory();
+        }
+    }
+
+    private void syncSword(Player player, ItemStack item) {
+        boolean changed = enabled
+            ? addSwordBlocking(item)
+            : removeSwordBlocking(item);
+        if (changed) {
+            player.updateInventory();
+        }
+    }
+
+    private boolean addSwordBlocking(ItemStack item) {
+        if (item.isEmpty()
+            || !Tag.ITEMS_SWORDS.isTagged(item.getType())
+            || item.hasData(DataComponentTypes.BLOCKS_ATTACKS)
+            || item.hasData(DataComponentTypes.CONSUMABLE)) {
+            return false;
+        }
+
+        boolean marked = item.editPersistentDataContainer(container ->
+            container.set(swordBlockMarker, PersistentDataType.BYTE, (byte) 1)
+        );
+        if (!marked) {
+            return false;
+        }
+
+        item.setData(DataComponentTypes.BLOCKS_ATTACKS, swordBlockingComponent);
+        item.setData(DataComponentTypes.CONSUMABLE, swordUseComponent);
+        return true;
+    }
+
+    private boolean removeSwordBlocking(ItemStack item) {
+        if (item.isEmpty()
+            || item.getPersistentDataContainer().get(swordBlockMarker, PersistentDataType.BYTE) == null) {
+            return false;
+        }
+
+        // Only remove components that still equal the values SmashHit added.
+        // If another plugin replaced either component while Legacy mode was
+        // active, preserve that plugin's newer item definition.
+        if (Objects.equals(item.getData(DataComponentTypes.BLOCKS_ATTACKS), swordBlockingComponent)) {
+            item.unsetData(DataComponentTypes.BLOCKS_ATTACKS);
+        }
+        if (Objects.equals(item.getData(DataComponentTypes.CONSUMABLE), swordUseComponent)) {
+            item.unsetData(DataComponentTypes.CONSUMABLE);
+        }
+
+        item.editPersistentDataContainer(container -> container.remove(swordBlockMarker));
+        return true;
     }
 }
