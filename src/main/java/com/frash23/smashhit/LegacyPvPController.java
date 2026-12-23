@@ -170,7 +170,9 @@ final class LegacyPvPController implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        remove(event.getPlayer());
+        Player player = event.getPlayer();
+        remove(player);
+        syncSwordInventory(player);
     }
 
     /**
@@ -190,10 +192,10 @@ final class LegacyPvPController implements Listener {
      * 1.8 allowed a sprinting player to land a critical hit. Modern combat
      * explicitly excludes sprinting from the native critical-hit predicate.
      *
-     * We restore the missing sprint-jump critical multiplier on the base damage
-     * event. Armour/toughness and other downstream damage processing remain
-     * native. This adapts the critical multiplier to the combined modern weapon
-     * damage value, rather than rewriting modern item attributes or enchantments.
+     * We restore the missing sprint-jump critical bonus on the base damage
+     * event. The bonus is half of the modern effective attack-damage attribute,
+     * leaving enchantment bonuses and other item damage bonuses additive. Armour,
+     * toughness and downstream damage processing remain native.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onLegacySprintCritical(EntityDamageByEntityEvent event) {
