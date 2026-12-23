@@ -25,7 +25,7 @@ import java.util.logging.Level;
 
 /**
  * Runs packet-level policy on the Netty event loop before forwarding accepted
- * attack packets to Paper's native connection handler.
+ * attack packets to Paper's native packet handler.
  *
  * <p>The Netty path only reads immutable packet data and a player UUID captured
  * on the server thread. It never resolves entities or mutates game state.</p>
@@ -40,7 +40,7 @@ final class HitInterceptor implements Listener {
     private final SmashHit plugin;
     private final Set<Channel> attachedChannels = ConcurrentHashMap.newKeySet();
 
-    private volatile HitRateLimiter rateLimiter = new HitRateLimiter(12);
+    private volatile HitRateLimiter rateLimiter = new HitRateLimiter(0);
     private volatile boolean running;
     private volatile boolean accepting;
 
@@ -190,8 +190,8 @@ final class HitInterceptor implements Listener {
             }
 
             // Preserve the original connection and packet-processor ordering.
-            // Paper then performs entity lookup, reach/attack validation, native
-            // combat, Bukkit damage events and real damage feedback.
+            // Paper then performs entity lookup, world-border/reach validation,
+            // native combat, Bukkit damage events and real damage feedback.
             context.fireChannelRead(message);
         }
 
