@@ -1,101 +1,113 @@
 # SmashHit
 
-SmashHit preprocesses player attack packets before Paper's native packet handler. It provides an asynchronous pre-attack cancellation hook and an optional packet-rate limit, then forwards accepted packets directly into Paper's ordered packet processor.
+SmashHit is a Paper plugin for handling player attacks and bringing some of the feel of **1.8.9 PvP** to modern Minecraft.
 
-## Compatibility
+It keeps Paper in charge of the actual combat checks and damage. SmashHit sits in front of the normal packet handler, where it can apply an optional attack-rate limit or let another plugin approve or cancel an attack. It also has two PvP modes: Modern, which leaves Minecraft's combat alone, and Old School, which restores selected parts of the old combat system while keeping modern armour and equipment.
+
+## What you need
 
 - Paper 26.4.1
 - Java 25
-- Gradle with Paperweight userdev
 
-This project uses Mojang-mapped server classes and Paper's channel pipeline. It does not require ProtocolLib.
+SmashHit uses Paper's APIs and Mojang-mapped server classes. It does not need ProtocolLib and is not intended for Spigot or Bukkit-only servers.
 
-## Vanilla defaults
+## Install
 
-A fresh configuration preserves vanilla combat timing and does not impose a SmashHit packet-rate cap:
+Build the plugin with Gradle:
 
-- `legacy-pvp: false` leaves the native attack-speed attributes and attack-strength cooldown untouched.
-- `max-cps: 0` disables SmashHit's custom packet-rate limiter.
-- SmashHit does not impose its own reach value. Paper/Minecraft performs the native attack-range checks.
+```bash
+gradle build
+```
 
-The Minecraft Wiki's Java Edition baseline is an entity interaction range of 3 blocks in Survival and other non-Creative modes, with Creative mode receiving a +2 block modifier (5 blocks total). Item attack-range components can define a different range, so 3 blocks should not be hardcoded as a universal limit.
+Copy the generated JAR from `build/libs/` into your server's `plugins` folder, then restart the server.
 
-The base player `attack_speed` attribute is 4. The held item can modify that value; the attack cooldown is calculated as 20 divided by the effective attack speed, in game ticks. At the unmodified base value of 4, that is 5 ticks (0.25 seconds). Weapons and tools with attack-speed modifiers have their own timings.
+SmashHit creates `config.yml` the first time it runs.
 
-These values are reference baselines, not values SmashHit reimplements. Leaving combat validation to Paper preserves its native handling of game mode, attributes, item components, target hitboxes, and other combat rules.
+## Choose your combat style
 
-## Attack processing
+Modern PvP is the default. It leaves Minecraft's normal attack timing, damage calculations, reach checks and sweeping attacks alone.
 
-1. SmashHit installs a Netty inbound handler before Paper's `packet_handler` for each joining player.
-2. It intercepts the decoded `ServerboundAttackPacket`.
-3. If `max-cps` is non-zero, a per-player token bucket enforces that configured packet rate. The default value of 0 means no SmashHit rate cap.
-4. `AsyncPreAttackEvent` is fired on the network thread with only the attacker's UUID and target entity ID. A listener may cancel the packet, but must not access Bukkit entities, worlds, inventories, or other live server state from this asynchronous callback.
-5. Accepted attack packets are forwarded immediately to Paper's original connection handler. SmashHit does not add another scheduler hop or reorder the subsequent punch packet.
-6. Paper handles entity lookup, world-border and reach validation, item checks, attack-strength checks, combat calculations, Bukkit damage events and the resulting client damage feedback.
+Old School is inspired by Java 1.8.9. It is not a complete recreation of an old client or a rollback of modern equipment. The aim is to bring back the combat mechanics that matter while letting newer armour sets and weapons continue to work.
 
-## Hit feedback
+With Old School enabled, SmashHit:
 
-SmashHit does not send an optimistic `ClientboundHurtAnimationPacket`. That packet could make a target appear hurt before the server has accepted damage.
+- Removes the modern attack-strength recharge, so attacks are no longer held back by the normal cooldown.
+- Stops sword sweep attacks from dealing their extra damage and hides the associated sweep particle and sound.
+- Restores sprint-jump critical hits. The critical bonus is added to the weapon's modern attack damage; enchantment damage remains additive.
+- Changes attack knockback so the target's existing horizontal velocity is not halved before the new attack impulse is applied. Modern knockback strength and resistance still matter.
+- Sets the player's maximum no-damage window to 20 ticks, matching the old timing. Paper still decides whether an individual hit is accepted.
+- Lets the currently held main-hand sword block when the player uses it. This uses modern item components to request the BLOCK hand animation and apply the old-style damage reduction.
 
-Instead, the normal Minecraft damage pipeline sends its damage feedback when the native hit operation reports a successful damage operation. Attacks rejected by range checks, attackability, shields, invulnerability, cooldowns or cancelled damage events do not get SmashHit-generated fake hurt feedback.
+Your modern armour, armour toughness, weapon attributes, enchantments and custom damage attributes are kept. SmashHit does not replace those systems with pre-1.9 equipment calculations.
 
-The client still plays its own swing animation when the player clicks. That is an attack attempt, not confirmation of damage. Target hurt feedback comes from the server's authoritative damage result.
+There are limits to what a server plugin can reproduce. The block animation comes from the modern client, so it will not look exactly like the original 1.8 animation. The client's own swing and miss behaviour is also still controlled by the client.
 
-## PvP timing modes
+You can change modes while the server is running. The change applies to everyone online and is saved to the config:
 
-Modern PvP is the default. With `legacy-pvp: false`, SmashHit leaves vanilla attack-speed attributes, attack-strength recharge, damage calculations and sweep behaviour untouched.
+```text
+/smashhit pvp legacy
+/smashhit pvp modern
+/smashhit pvp
+/smashhit status
+```
 
-Old School is based on Java 1.8.9 combat behaviour, but deliberately retains modern equipment progression. When `legacy-pvp: true`, SmashHit applies the following server-side changes:
+The first two commands select a mode directly. The third toggles between them. Modern mode removes the temporary Old School changes and restores the previous attack-speed and no-damage settings.
 
-- **No attack-strength recharge:** a transient +1024 Attack Speed modifier keeps the attack-strength indicator effectively full. The modifier is removed when returning to Modern mode.
-- **No sweep attacks:** secondary `ENTITY_SWEEP_ATTACK` damage is cancelled. Sweep particle and sound packets are filtered from the client connection, including when contained in a packet bundle.
-- **1.8-style sprint criticals:** the missing sprint-jump critical bonus is restored by adding half of the attacker's effective `ATTACK_DAMAGE` attribute to the event's base damage. Modern weapon attributes remain the base; enchantment bonuses remain additive.
-- **1.8-style attack knockback application:** modern knockback strength, weapon attributes and knockback resistance are retained, but the target's existing horizontal velocity is no longer halved when the attack impulse is applied. The native attacker-side sprint interruption and 0.6 horizontal momentum reduction are retained.
-- **Hurt-resistance duration:** the player's maximum no-damage tick window is set to 20 ticks and restored to its previous value when leaving Old School mode. Paper continues to decide which hits are accepted during that window.
-- **Sword blocking:** the currently held main-hand sword receives temporary `blocks_attacks` and `consumable` components. This requests the vanilla BLOCK hand animation and applies the 1.8 reduction formula `(1 + incoming damage) / 2` before modern armour processing. The sword is not damaged or consumed. Offhand swords and swords stored elsewhere in the inventory are not made into blocking items.
+## Attack handling
 
-**Modern armour, armour toughness, armour sets, weapon attack attributes, enchantments, custom weapon damage attributes and the remaining native damage pipeline are preserved.** Old School changes the combat interactions around those systems; it does not replace them with pre-1.9 equipment calculations.
+SmashHit forwards accepted attack packets straight to Paper's normal packet handler. It does not add another scheduler hop or run a separate damage system.
 
-The implementation is server-side. Modern clients can display the BLOCK hand animation because SmashHit uses the modern item components, but exact 1.8 first-person rendering and every historical movement detail cannot be recreated without a client modification.
+Paper remains responsible for checking the target, reach, world border, game rules, item state and attack validity. It also handles damage calculations, Bukkit/Paper damage events and the resulting hit feedback.
 
-Administrators can switch modes while the server is running:
+That matters for hit feedback: SmashHit does not send a speculative hurt animation just because a player clicked. A swing is only an attempt; the server's normal damage pipeline decides whether the target was actually hurt.
 
-- `/smashhit pvp` or `/smashhit pvp toggle` — toggle between Modern and Old School.
-- `/smashhit pvp modern` — select vanilla timing and combat.
-- `/smashhit pvp legacy` — select the 1.8.9-inspired profile.
-- `/smashhit status` — display the active PvP mode and packet-preprocessing state.
+### For other plugin developers
 
-The command applies the change to all online players immediately and saves `legacy-pvp` to `config.yml`, so the selection persists after restart. The `/smashhit toggle` command remains separate and only controls packet preprocessing.
+SmashHit provides an `AsyncPreAttackEvent` with the attacker's UUID and the target's entity ID. A listener can cancel the attack before it reaches Paper's packet handler.
 
-The native reach checks, damage events, armour/toughness calculations, weapon damage attributes and protection-plugin integration remain in Paper's damage pipeline. The maximum no-damage window is 20 ticks; this does not mean every attack in that entire period is ignored, as Paper retains its normal damage-acceptance rules.
+This event runs on the network thread. Do not access live Bukkit entities, worlds, inventories or other server state from its callback. Use the normal synchronous Paper/Bukkit damage events for protection rules and damage handling.
 
-The attack-speed modifier and temporary sword components are removed when returning to Modern mode or disabling the plugin. The sword blocking components are marked in the item's persistent data so SmashHit can remove only components it added, without overwriting a later component change made by another plugin.
-
-The client still has its local miss timer when the crosshair is not on a valid target; a server plugin cannot remove that local guard without client-side code.
-
-## Entity support
-
-The native attack path supports the entity types vanilla players can attack, including living mobs and supported non-living targets. Mob-originated AI attacks are not player attack packets and are not processed by this feature.
-
-Protection plugins should use the normal synchronous Paper/Bukkit damage events. The asynchronous pre-attack event is for packet-level policy only.
+The native attack path supports the entity types players can normally attack, including living mobs and supported non-living targets. Mob-initiated AI attacks are not player attack packets and are not handled by SmashHit.
 
 ## Configuration
 
+A new installation uses these defaults:
+
 ```yaml
-# 0 disables SmashHit's custom packet-rate limiter.
+# Maximum accepted attack packets per second for each player.
+# Set to 0 to leave packet-rate handling to Minecraft/Paper.
 max-cps: 0
 
-# false preserves native Minecraft/Paper PvP; true enables the 1.8.9-inspired profile.
+# false uses normal Minecraft combat.
+# true enables the 1.8.9-inspired Old School mode.
 legacy-pvp: false
 ```
 
+A non-zero `max-cps` enables SmashHit's per-player token-bucket limiter. It can allow a brief burst, so it should be treated as a rate limit rather than a strict per-tick click cap.
+
+SmashHit does not set a custom reach distance. Paper handles reach checks using the player's game mode, target hitbox and applicable item attributes. Three blocks is the familiar Survival baseline, but it is not a universal hard-coded limit in modern Minecraft.
+
+The normal player attack-speed attribute starts at 4, which gives a five-tick recharge before item modifiers. Weapons and tools can change that value. Modern mode leaves those timings alone; Old School mode removes the recharge.
+
 ## Commands
 
-- `/smashhit status`
-- `/smashhit toggle` — enable or disable packet preprocessing.
-- `/smashhit pvp [toggle|modern|legacy]` — switch PvP timing live.
-- `/smashhit reload` — reload the configuration, including `legacy-pvp` and `max-cps`.
+All commands require the `smashhit.admin` permission, which is granted to operators by default.
 
-## Building
+| Command | What it does |
+|---|---|
+| `/smashhit status` | Shows the active PvP mode and packet-preprocessing state. |
+| `/smashhit toggle` | Enables or disables packet preprocessing. |
+| `/smashhit pvp [toggle|modern|legacy]` | Switches between Modern and Old School PvP. |
+| `/smashhit reload` | Reloads `max-cps` and `legacy-pvp` from the config. |
 
-Run `gradle build`. The resulting plugin JAR is in `build/libs/`. The Gradle build uses Java 25 and Paperweight userdev with Mojang mappings.
+Packet preprocessing and the PvP mode are separate settings. Disabling packet preprocessing does not switch combat modes.
+
+## Building from source
+
+The project uses Gradle, Paperweight userdev and Mojang mappings. To build and run the tests:
+
+```bash
+gradle build
+```
+
+The plugin JAR is written to `build/libs/`.
