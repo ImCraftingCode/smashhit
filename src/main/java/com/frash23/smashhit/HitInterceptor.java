@@ -20,10 +20,13 @@ import net.minecraft.world.item.ItemStack;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.IllegalPluginAccessException;
 
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,14 +42,9 @@ import java.util.logging.Level;
  * Netty's event loop. Actual combat is performed by the native player attack
  * method on the server thread.
  */
-final class HitInterceptor {
-    private static final Key LISTENER_KEY = Key.key("smashhit", "packet-preprocessor");
+final class HitInterceptor implements Listener {
     private static final String PIPELINE_HANDLER_NAME = "smashhit_attack_preprocessor";
     private static final int DEFAULT_MAX_QUEUED_ATTACKS = 64;
-    private static final String CHANNEL_HOLDER =
-        "io.papermc.paper.network.ChannelInitializeListenerHolder";
-    private static final String CHANNEL_LISTENER =
-        "io.papermc.paper.network.ChannelInitializeListener";
 
     private final SmashHit plugin;
     private final Set<Channel> attachedChannels = ConcurrentHashMap.newKeySet();
@@ -55,10 +53,6 @@ final class HitInterceptor {
     private volatile boolean running;
     private volatile boolean accepting;
     private volatile int maxQueuedAttacks = DEFAULT_MAX_QUEUED_ATTACKS;
-
-    private Object channelListenerProxy;
-    private Method removeChannelListener;
-    private boolean channelListenerRegistered;
 
     HitInterceptor(SmashHit plugin) {
         this.plugin = plugin;
@@ -70,23 +64,20 @@ final class HitInterceptor {
         this.running = true;
         this.accepting = true;
 
-        registerChannelInitializer();
+        // Attacks are only sent after a player enters the PLAY state, so joining
+        // players are the only new channels that need this handler.
+        Bukkit.getPluginManager().registerEvents(this, plugin);
 
         // A plugin can be enabled after players have already connected.
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (player instanceof CraftPlayer craftPlayer) {
-                ServerPlayer handle = craftPlayer.getHandle();
-                if (handle.connection != null && handle.connection.connection != null) {
-                    attach(handle.connection.connection.channel);
-                }
-            }
+            attachPlayer(player);
         }
     }
 
     void stop() {
         accepting = false;
         running = false;
-        unregisterChannelInitializer();
+        HandlerList.unregisterAll(this);
 
         for (Channel channel : attachedChannels) {
             try {
@@ -123,79 +114,20 @@ final class HitInterceptor {
         return Math.max(1, Math.min(1_024, value));
     }
 
-    /**
-     * Paper's channel initializer is intentionally not part of the public API
-     * or the Paperweight compile bundle. Resolve it at runtime so the plugin
-     * remains compile-time checked against mapped NMS without taking a direct
-     * dependency on an internal Paper package.
-     */
-    private void registerChannelInitializer() {
-        try {
-            ClassLoader serverClassLoader = plugin.getServer().getClass().getClassLoader();
-            Class<?> holderClass = Class.forName(CHANNEL_HOLDER, true, serverClassLoader);
-            Class<?> listenerClass = Class.forName(CHANNEL_LISTENER, true, serverClassLoader);
-
-            Method hasListener = holderClass.getMethod("hasListener", Key.class);
-            if (Boolean.TRUE.equals(hasListener.invoke(null, LISTENER_KEY))) {
-                throw new IllegalStateException("The SmashHit Paper channel-listener key is already in use.");
-            }
-
-            channelListenerProxy = Proxy.newProxyInstance(
-                listenerClass.getClassLoader(),
-                new Class<?>[] {listenerClass},
-                (proxy, method, arguments) -> {
-                    if (method.getDeclaringClass() == Object.class) {
-                        return switch (method.getName()) {
-                            case "toString" -> "SmashHitChannelInitializeListener";
-                            case "hashCode" -> System.identityHashCode(proxy);
-                            case "equals" -> proxy == arguments[0];
-                            default -> null;
-                        };
-                    }
-
-                    if ("afterInitChannel".equals(method.getName())
-                        && arguments != null
-                        && arguments.length == 1
-                        && arguments[0] instanceof Channel channel) {
-                        onChannelInitialized(channel);
-                    }
-                    return null;
-                }
-            );
-
-            Method addListener = holderClass.getMethod("addListener", Key.class, listenerClass);
-            removeChannelListener = holderClass.getMethod("removeListener", Key.class);
-            addListener.invoke(null, LISTENER_KEY, channelListenerProxy);
-            channelListenerRegistered = true;
-        } catch (ReflectiveOperationException exception) {
-            throw new IllegalStateException(
-                "SmashHit requires Paper 26.4.1's internal channel initialization hook.",
-                exception
-            );
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        if (running) {
+            attachPlayer(event.getPlayer());
         }
     }
 
-    private void unregisterChannelInitializer() {
-        if (!channelListenerRegistered) {
-            return;
-        }
-
-        try {
-            Object removed = removeChannelListener.invoke(null, LISTENER_KEY);
-            if (removed != channelListenerProxy) {
-                plugin.getLogger().warning("The registered Paper channel initializer was replaced by another component.");
+    private void attachPlayer(Player player) {
+        if (player instanceof CraftPlayer craftPlayer) {
+            ServerPlayer handle = craftPlayer.getHandle();
+            if (handle.connection != null && handle.connection.connection != null) {
+                attach(handle.connection.connection.channel);
             }
-        } catch (ReflectiveOperationException exception) {
-            plugin.getLogger().log(Level.WARNING, "Could not unregister SmashHit's Paper channel initializer.", exception);
-        } finally {
-            channelListenerRegistered = false;
-            channelListenerProxy = null;
-            removeChannelListener = null;
         }
-    }
-
-    private void onChannelInitialized(Channel channel) {
-        attach(channel);
     }
 
     private void attach(Channel channel) {
