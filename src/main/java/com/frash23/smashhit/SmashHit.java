@@ -64,7 +64,7 @@ public final class SmashHit extends JavaPlugin {
     }
 
     boolean isLegacyPvPEnabled() {
-        return getConfig().getBoolean("legacy-pvp", false);
+        return legacyPvPController != null && legacyPvPController.isEnabled();
     }
 
     /**
