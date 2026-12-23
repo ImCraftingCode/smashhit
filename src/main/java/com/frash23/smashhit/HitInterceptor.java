@@ -5,17 +5,9 @@ import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.Connection;
-import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.ExperienceOrb;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
-import net.minecraft.world.item.ItemStack;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.bukkit.entity.Player;
@@ -24,7 +16,6 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.plugin.IllegalPluginAccessException;
 
 import java.util.Set;
 import java.util.UUID;
@@ -39,6 +30,12 @@ import java.util.logging.Level;
  * Intercepts decoded attack packets before Minecraft's packet handler queues
  * them onto the server thread. The Netty path uses only immutable identifiers
  * and packet data; live entity access and combat remain on the server thread.
+ *
+ * <p>Damage feedback is left to Paper's native damage pipeline. SmashHit does
+ * not emit speculative hurt animations for attacks that may later be rejected.
+ *
+ * <p>Paper's native attack handler is invoked on the server thread so its
+ * complete target validation and successful-damage feedback remain authoritative.
  */
 final class HitInterceptor implements Listener {
     private static final String PIPELINE_HANDLER_NAME = "smashhit_attack_preprocessor";
@@ -188,43 +185,6 @@ final class HitInterceptor implements Listener {
         return !event.isCancelled();
     }
 
-    private void processAttack(ServerPlayer attacker, ServerboundAttackPacket packet) {
-        if (attacker.isSpectator() || attacker.isRemoved()) {
-            return;
-        }
-
-        ServerLevel level = attacker.level();
-        Entity target = level.getEntityOrPart(packet.entityId());
-        if (target == attacker) {
-            return;
-        }
-
-        attacker.resetLastActionTime();
-        if (target == null
-            || !level.getWorldBorder().isWithinBounds(target.blockPosition())
-            || attacker.distanceToSqr(target) > maxReachSquared) {
-            return;
-        }
-
-        ItemStack weapon = attacker.getMainHandItem();
-        if (!weapon.isItemEnabled(level.enabledFeatures())) {
-            return;
-        }
-
-        // Match the vanilla packet handler's non-piercing exclusions. Player.attack
-        // still performs its own attackability, team, damage and Bukkit event logic.
-        if (!weapon.has(DataComponents.PIERCING_WEAPON)
-            && (target instanceof ItemEntity
-                || target instanceof ExperienceOrb
-                || target instanceof AbstractArrow arrow && !arrow.isAttackable())) {
-            return;
-        }
-
-        // Deliberately bypass only the packet-level cannotAttackWithItem cooldown
-        // gate. Player.attack remains the authoritative native combat implementation.
-        attacker.attack(target);
-    }
-
     private void handleChannelClosed(Channel channel, UUID playerId) {
         attachedChannels.remove(channel);
         rateLimiter.remove(playerId);
@@ -267,9 +227,10 @@ final class HitInterceptor implements Listener {
 
             pendingAttacks.add(packet);
 
-            // Optimistic, attacker-only feedback. Server-side range and entity
-            // validation still occurs when the queued attack is processed.
-            connection.send(new ClientboundHurtAnimationPacket(packet.entityId(), 0.0F));
+            // Do not send speculative hurt feedback here. Paper/Minecraft will
+            // broadcast the real damage event only if the native damage pipeline
+            // accepts the attack. This prevents out-of-range, blocked, immune,
+            // cooldown-rejected or event-cancelled attacks looking like hits.
             scheduleDrain();
         }
 
@@ -306,7 +267,12 @@ final class HitInterceptor implements Listener {
                 while ((packet = pendingAttacks.poll()) != null) {
                     pendingCount.decrementAndGet();
                     try {
-                        processAttack(attacker, packet);
+                        // The temporary Attack Speed modifier (when legacy-pvp is
+                        // enabled) keeps both client and server attack strength full.
+                        // Invoke Paper's complete handler so reach checks, cooldown
+                        // checks, invalid-target handling, events and actual damage
+                        // all use the same code as an ordinary attack packet.
+                        attacker.connection.handleAttack(packet);
                     } catch (RuntimeException exception) {
                         plugin.getLogger().log(Level.WARNING, "Failed to process a queued attack packet.", exception);
                     }

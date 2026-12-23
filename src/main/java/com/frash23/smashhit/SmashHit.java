@@ -7,10 +7,14 @@ import java.util.Objects;
 
 public final class SmashHit extends JavaPlugin {
     private HitInterceptor hitInterceptor;
+    private LegacyPvPController legacyPvPController;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+
+        legacyPvPController = new LegacyPvPController(this);
+        legacyPvPController.start(getConfig().getBoolean("legacy-pvp", true));
 
         hitInterceptor = new HitInterceptor(this);
         hitInterceptor.start(
@@ -34,6 +38,10 @@ public final class SmashHit extends JavaPlugin {
             hitInterceptor.stop();
             hitInterceptor = null;
         }
+        if (legacyPvPController != null) {
+            legacyPvPController.stop();
+            legacyPvPController = null;
+        }
     }
 
     void reloadSettings() {
@@ -45,10 +53,27 @@ public final class SmashHit extends JavaPlugin {
                 getConfig().getDouble("max-reach", 3.85D)
             );
         }
+        if (legacyPvPController != null) {
+            legacyPvPController.setEnabled(
+                hitInterceptor != null
+                    && hitInterceptor.isAccepting()
+                    && getConfig().getBoolean("legacy-pvp", true)
+            );
+        }
     }
 
     boolean toggleInterception() {
-        return hitInterceptor != null && hitInterceptor.toggle();
+        if (hitInterceptor == null) {
+            return false;
+        }
+
+        boolean enabled = hitInterceptor.toggle();
+        if (legacyPvPController != null) {
+            legacyPvPController.setEnabled(
+                enabled && getConfig().getBoolean("legacy-pvp", true)
+            );
+        }
+        return enabled;
     }
 
     boolean isInterceptionEnabled() {

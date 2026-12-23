@@ -10,3 +10,9 @@ max-queued-attacks-per-player: 64
 # Maximum allowed distance from attacker to target, measured entity-to-entity.
 # The previous SmashHit default was 3.85 blocks.
 max-reach: 3.85
+
+# Remove the modern attack-strength recharge/cooldown.
+# This increases each player's attack-speed attribute with a transient
+# modifier, synchronised to both the server and client. Set false to restore
+# vanilla attack timing and the normal attack indicator.
+legacy-pvp: true
