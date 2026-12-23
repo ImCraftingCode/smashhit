@@ -1,10 +1,10 @@
 # Maximum accepted attack packets per second per player.
-# The token bucket can briefly burst up to max-cps.
-# Set to 0 to disable SmashHit's limiter and rely on Paper's packet limits.
-max-cps: 12
+# 0 disables SmashHit's custom packet-rate limit and leaves attack validation
+# and combat timing to Minecraft/Paper.
+# A non-zero token bucket can briefly burst up to max-cps packets.
+max-cps: 0
 
 # Remove the modern attack-strength recharge/cooldown.
 # This adds a transient Attack Speed modifier synchronised to the client.
-# The attack indicator will remain effectively full and attacks use full strength.
-# Set false to retain vanilla attack timing and the normal attack indicator.
-legacy-pvp: true
+# Set true for legacy-style attack timing; false preserves vanilla attack timing.
+legacy-pvp: false
