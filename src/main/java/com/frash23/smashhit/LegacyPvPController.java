@@ -101,7 +101,10 @@ final class LegacyPvPController implements Listener {
             .bypassedBy(bypassesShield)
             .addDamageReduction(
                 DamageReduction.damageReduction()
-                    .base(0.5F)
+                    // Paper's base/factor define damage blocked. 1.8 leaves
+                    // (1 + incomingDamage) / 2, so blockedDamage is
+                    // (incomingDamage - 1) / 2.
+                    .base(-0.5F)
                     .factor(0.5F)
                     .horizontalBlockingAngle(180.0F)
                     .build()
@@ -176,7 +179,7 @@ final class LegacyPvPController implements Listener {
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         remove(player);
-        syncSwordInventory(player);
+        stripSwordBlocking(player);
     }
 
     /**
@@ -374,6 +377,23 @@ final class LegacyPvPController implements Listener {
             if (player.getNoDamageTicks() > originalMaximum) {
                 player.setNoDamageTicks(originalMaximum);
             }
+        }
+    }
+
+    private void stripSwordBlocking(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        boolean changed = false;
+
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            ItemStack item = inventory.getItem(slot);
+            if (item != null && !item.isEmpty() && removeSwordBlocking(item)) {
+                inventory.setItem(slot, item);
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            player.updateInventory();
         }
     }
 
