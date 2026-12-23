@@ -4,52 +4,87 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 
-class SmashHitCommand implements CommandExecutor {
-	private SmashHit plugin;
+import java.util.Locale;
 
-	SmashHitCommand(SmashHit pl) {
-		plugin = pl;
-	}
+final class SmashHitCommand implements CommandExecutor {
+    private final SmashHit plugin;
 
-	public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+    SmashHitCommand(SmashHit plugin) {
+        this.plugin = plugin;
+    }
 
-		/* You can pry the section signs from my cold, dead hands */
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        String subcommand = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
 
-		String subcmd = args.length < 1?  "help" : args[0];
-		switch( subcmd.toLowerCase() ) {
-			case "reload":
-				plugin.reload();
-				sender.sendMessage("§aSmashHit §2» §7Reloaded");
-			return true;
+        switch (subcommand) {
+            case "reload" -> {
+                plugin.reloadSettings();
+                sender.sendMessage("§aSmashHit configuration reloaded.");
+            }
+            case "toggle" -> {
+                boolean enabled = plugin.toggleInterception();
+                sender.sendMessage(enabled
+                    ? "§aSmashHit packet preprocessing enabled."
+                    : "§eSmashHit packet preprocessing disabled.");
+            }
+            case "pvp", "mode" -> handlePvPMode(sender, args);
+            case "status" -> {
+                sender.sendMessage(plugin.isInterceptionEnabled()
+                    ? "§aPacket preprocessing: enabled."
+                    : "§ePacket preprocessing: disabled.");
+                sender.sendMessage(plugin.isLegacyPvPEnabled()
+                    ? "§aPvP timing: Old School."
+                    : "§aPvP timing: Modern.");
+            }
+            default -> sendHelp(sender);
+        }
 
-			case "toggle":
-				if( plugin.isListening() ) {
-					plugin.unregisterHitListener();
-					sender.sendMessage("§aSmashHit disabled");
-				} else {
-					plugin.registerHitListener();
-					sender.sendMessage("§aSmashHit enabled");
-				}
-			return true;
+        return true;
+    }
 
-			case "debug":
-				if( plugin.isDebug() ) {
-					plugin.unregisterDebugListener();
-					sender.sendMessage("§aSmashHit debug disabled");
-				} else {
-					plugin.registerDebugListener();
-					sender.sendMessage("§aSmashHit debug enabled");
-				}
-			return true;
+    private void handlePvPMode(CommandSender sender, String[] args) {
+        if (args.length > 2) {
+            sendPvPUsage(sender);
+            return;
+        }
 
-			default:
-				sender.sendMessage(new String[]{
-						"§2SmashHit v§a1.0-RC2",
-						"§a/bss help §7- Show this message",
-						"§a/bss reload §7- Reload config & restart hit interception",
-						"§a/bss toggle §7- Disable/enable hit interception"
-				});
-			return true;
-		}
-	}
+        String selection = args.length == 1
+            ? "toggle"
+            : args[1].toLowerCase(Locale.ROOT);
+
+        final boolean legacyEnabled;
+        switch (selection) {
+            case "toggle" -> legacyEnabled = !plugin.isLegacyPvPEnabled();
+            case "legacy", "old", "oldschool", "old-school" -> legacyEnabled = true;
+            case "modern", "vanilla" -> legacyEnabled = false;
+            default -> {
+                sendPvPUsage(sender);
+                return;
+            }
+        }
+
+        boolean saved = plugin.setLegacyPvPEnabled(legacyEnabled);
+        sender.sendMessage(legacyEnabled
+            ? "§aOld School PvP enabled."
+            : "§aModern PvP enabled.");
+
+        if (!saved) {
+            sender.sendMessage("§cThe mode changed for this session, but could not be saved to config.yml.");
+        }
+    }
+
+    private void sendPvPUsage(CommandSender sender) {
+        sender.sendMessage("§cUsage: /smashhit pvp [toggle|modern|legacy]");
+    }
+
+    private void sendHelp(CommandSender sender) {
+        sender.sendMessage(new String[] {
+            "§2SmashHit",
+            "§a/smashhit status §7- Show packet preprocessing and PvP mode",
+            "§a/smashhit toggle §7- Enable or disable packet preprocessing",
+            "§a/smashhit pvp [toggle|modern|legacy] §7- Switch PvP timing live",
+            "§a/smashhit reload §7- Reload the configuration"
+        });
+    }
 }

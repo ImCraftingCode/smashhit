@@ -1,10 +1,15 @@
 name: SmashHit
-version: "1.0-RC2"
-author: "frash23"
-main: "com.frash23.smashhit.SmashHit"
-depend: [ ProtocolLib ]
-softdepend: [ WorldGuard ]
+version: "${version}"
+main: com.frash23.smashhit.SmashHit
+api-version: "26.4"
+author: ImCraftingCode
+description: Low-latency attack packet preprocessing for Paper.
 commands:
   smashhit:
-    aliases: [ sh ]
+    aliases: [sh]
+    description: Controls SmashHit.
     permission: smashhit.admin
+permissions:
+  smashhit.admin:
+    description: Allows control of SmashHit.
+    default: op
