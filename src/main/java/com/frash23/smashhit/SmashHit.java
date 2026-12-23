@@ -92,10 +92,4 @@ public final class SmashHit extends JavaPlugin {
             return false;
         }
     }
-
-    boolean toggleLegacyPvP() {
-        boolean enabled = !isLegacyPvPEnabled();
-        setLegacyPvPEnabled(enabled);
-        return enabled;
-    }
 }
