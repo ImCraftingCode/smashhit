@@ -17,7 +17,7 @@ This project uses Mojang-mapped server classes. The packet hook attaches to a pl
 3. A per-player token bucket enforces the configured maximum packet rate.
 4. `AsyncPreAttackEvent` is fired on the network thread with only the attacker's UUID and target entity ID. A listener may cancel the packet, but must not access Bukkit entities, worlds, inventories, or other live server state from this asynchronous callback.
 5. If accepted, SmashHit sends an immediate, attacker-only hurt animation and queues the original immutable packet.
-6. On the server thread, SmashHit resolves the target, applies the vanilla world-border, reach, item-feature, and invalid-target checks, then calls the native `ServerPlayer.attack(Entity)` combat method.
+6. On the server thread, SmashHit resolves the target, applies the vanilla world-border, 3-block base attack-range, item-feature, and invalid-target checks, then calls the native `ServerPlayer.attack(Entity)` combat method.
 
 Calling the native combat method directly bypasses the packet handler's `cannotAttackWithItem` cooldown gate, which is the part that would otherwise reject rapid attack packets. The combat method still owns attackability/team checks, critical-hit and enchantment calculations, damage application, knockback, and Paper/Bukkit combat events. Attack strength still affects full-strength criticals and enchantment bonuses; repeated rapid hits are not equivalent to fully charged vanilla swings.
 

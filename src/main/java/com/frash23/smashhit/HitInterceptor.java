@@ -14,7 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
@@ -192,7 +192,7 @@ final class HitInterceptor implements Listener {
         }
 
         ItemStack weapon = attacker.getMainHandItem();
-        double interactionLeniency = level.paperConfig().misc.clientInteractionLeniencyDistance.or(3.0);
+        double interactionLeniency = 3.0D;
         if (!attacker.isWithinAttackRange(weapon, target.getBoundingBox(), interactionLeniency)
             || !weapon.isItemEnabled(level.enabledFeatures())) {
             return;
